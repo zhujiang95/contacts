@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>通讯录</title>
+<link rel="stylesheet" href="css/style.css?v=20261227a">
+<!-- 暗夜模式：主题初始化与暗色样式（宿主提供，独立运行 404 忽略） -->
+<script src="../../js/theme.js"></script>
+<link rel="stylesheet" href="../../css/theme-dark.css?v=1.0.1">
+</head>
+<body>
+
+<!-- 顶部栏 -->
+<header class="topbar">
+  <div class="tb-row">
+    <div class="brand">
+      <div class="brand-seal">📇</div>
+      <div class="brand-text">
+        <h1>通讯录</h1>
+        <span id="hdrSub">家人亲友同事号码，一处收藏</span>
+      </div>
+    </div>
+    <div class="topbar-tools">
+      <button class="icon-btn" id="btnSearch" title="搜索">🔍</button>
+      <button class="icon-btn" id="btnTheme" title="深浅色切换">🌓</button>
+      <button class="icon-btn" id="btnHome" title="返回小家庭">⌂</button>
+    </div>
+  </div>
+  <div class="search-row" id="searchRow" style="display:none">
+    <input id="searchInput" placeholder="搜索姓名 / 电话 / 单位 / 备注…">
+  </div>
+</header>
+
+<!-- 主区 -->
+<main id="main">
+  <section class="view active" id="view-list"><div class="scroll-area" id="listWrap"></div></section>
+  <section class="view" id="view-me"><div class="scroll-area" id="meWrap"></div></section>
+  <div class="fab-col" id="fabCol"><button class="fab" id="fab">＋ 联系人</button></div>
+</main>
+
+<!-- 底部导航 -->
+<nav class="tabbar">
+  <button id="tab-list" class="on">
+    <svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10.5" r="2"/><path d="M6.2 16.2a3 3 0 0 1 5.6 0M14 9.5h4M14 13h3"/></svg>
+    <span>通讯录</span>
+  </button>
+  <button id="tab-me">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+    <span>我的</span>
+  </button>
+</nav>
+
+<!-- 隐藏文件输入：vCard 导入 / JSON 备份恢复 -->
+<input type="file" id="vcfInput" accept=".vcf,text/vcard" style="display:none">
+<input type="file" id="importInput" accept="application/json,.json" style="display:none">
+
+<!-- 底部弹层 -->
+<div class="sheet-mask" id="sheetMask"><div class="sheet"><div id="sheetBody"></div></div></div>
+
+<!-- 确认弹窗 -->
+<div class="modal-mask" id="modalMask">
+  <div class="modal">
+    <div class="modal-title" id="modalTitle"></div>
+    <div class="modal-msg" id="modalMsg"></div>
+    <div class="modal-btns">
+      <button id="modalCancel">取消</button>
+      <button id="modalOk" class="danger">确定</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="data-ver" id="dataVer"></div>
+
+<!-- 宿主环境（小家庭加载时存在；独立运行时 404 忽略） -->
+<script src="../../js/host.js?v=1.9.0"></script>
+<script src="../../js/sync.js?v=1.6.0"></script>
+<script src="js/store.js?v=20261227a"></script>
+<script src="js/vcf.js?v=20261227a"></script>
+<script src="js/app.js?v=20261227a"></script>
+</body>
+</html>
