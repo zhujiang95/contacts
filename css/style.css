@@ -25,6 +25,8 @@
   --radius: 16px;
   --shadow: 0 6px 24px rgba(74, 56, 34, .10);
   --shadow-sm: 0 2px 10px rgba(74, 56, 34, .08);
+  --brand-grad: linear-gradient(135deg, #a87c2e 0%, #8c6423 100%);
+  --ok-green: #3daf8b;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -49,7 +51,7 @@ input, textarea, select { font-family: inherit; }
   flex: none;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(135deg, #a87c2e 0%, #8c6423 100%);
+  background: var(--brand-grad);
   color: #f7f3e8;
   box-shadow: 0 2px 12px rgba(92, 70, 34, .18);
   z-index: 20;
@@ -85,7 +87,7 @@ input, textarea, select { font-family: inherit; }
 .fab-col { position: absolute; right: 14px; bottom: 84px; z-index: 15; }
 .fab {
   padding: 12px 18px; border-radius: 999px; font-size: 14px; font-weight: 600;
-  background: linear-gradient(135deg, #a87c2e, #8c6423); color: #fdf9ef;
+  background: var(--brand-grad); color: #fdf9ef;
   box-shadow: 0 6px 16px rgba(140, 100, 35, .35);
 }
 .fab:active { transform: scale(.96); }
@@ -100,7 +102,7 @@ input, textarea, select { font-family: inherit; }
 .stat-box span { font-size: 11px; color: var(--muted); }
 .stat-box.all b { color: var(--primary); }
 .stat-box.mid b { color: var(--mid); }
-.stat-box.ok b { color: #3daf8b; }
+.stat-box.ok b { color: var(--ok-green); }
 
 /* ===== 关系筛选 chips ===== */
 .filter-chips { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 10px; }
@@ -180,7 +182,7 @@ input, textarea, select { font-family: inherit; }
 .rel-pick button.on { background: var(--primary); color: #fdf9ef; font-weight: 600; }
 .sheet-actions { display: flex; gap: 10px; padding: 14px 2px 4px; }
 .btn { flex: 1; padding: 12px; border-radius: 14px; font-size: 14px; font-weight: 600; background: var(--ok-bg); color: var(--ink-2); text-align: center; display: block; }
-.btn.primary { background: linear-gradient(135deg, #a87c2e, #8c6423); color: #fdf9ef; box-shadow: 0 4px 12px rgba(140, 100, 35, .3); }
+.btn.primary { background: var(--brand-grad); color: #fdf9ef; box-shadow: 0 4px 12px rgba(140, 100, 35, .3); }
 .btn.danger { background: var(--danger-bg); color: var(--danger); }
 .btn:active { transform: scale(.98); }
 
@@ -224,6 +226,15 @@ input, textarea, select { font-family: inherit; }
   background: var(--ok-bg); color: var(--ok-ink);
 }
 
+/* ===== 按角色备份 / 恢复弹层（变量取值，暗夜模式由 theme-dark.css 自动映射） ===== */
+.sheet-h { font-size: 15px; font-weight: 700; margin-bottom: 10px; }
+.role-row { width: 100%; text-align: left; }
+.role-row .role-cnt { flex: none; font-size: 11.5px; color: var(--muted); }
+.bk-sum {
+  border: 1px solid var(--line); border-radius: 12px;
+  padding: 8px 12px; margin-bottom: 10px;
+}
+
 /* ===== 底部导航 ===== */
 .tabbar {
   flex: none; display: flex; background: var(--surface);
@@ -263,4 +274,12 @@ input, textarea, select { font-family: inherit; }
 
 @media (min-width: 640px) {
   .scroll-area { padding-left: 16px; padding-right: 16px; }
+}
+
+/* ===== 深色主题 =====
+   公共变量（--bg/--surface/--ink/--primary 等）由宿主 theme-dark.css 统一重映射；
+   这里补齐本模块自有字面量：顶栏/主按钮/悬浮钮品牌渐变转深琥珀，ok 绿提亮 */
+html[data-theme="dark"] {
+  --brand-grad: linear-gradient(135deg, #8a6423 0%, #6e5019 100%);
+  --ok-green: #4db37e;
 }

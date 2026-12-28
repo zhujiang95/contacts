@@ -1,5 +1,7 @@
 /* ===== 通讯录 · 界面与交互 =====
- * 视图：通讯录（分组列表 + 搜索 + 关系筛选）/ 我的（同步状态 · 手机双向同步 · 备份恢复）
+ * 视图：通讯录（分组列表 + 搜索 + 关系筛选）/ 我的（同步状态 · 手机双向同步 · 按角色备份恢复）
+ * 备份/恢复：角色 = relation 枚举（与列表关系筛选同一套数据源）；备份前必选角色；
+ *   恢复流程 = 摘要 → 选目标角色 → 合并/覆盖；恢复前自动留回滚快照（ct_rollback_v1）。
  * 手机双向同步（APK 内，原生桥约定）：
  *   AndroidBridge.contactsRead() → JSON 字符串 [{name, phone}]；未授权返回 'need-permission'
  *   AndroidBridge.contactInsert(name, phone) → 'ok' / 'err-empty' / 'err:...' / 'need-permission'
@@ -99,7 +101,9 @@
     editId: null, formRel: '其他',
     devMode: null, // null | 'import' | 'export'（手机联系人选择弹层）
     devList: [],
-    devSel: {}
+    devSel: {},
+    rst: null,        // 待恢复的备份解析结果（store.parseBackup）
+    rstTarget: ''     // 恢复目标角色：'' 未选 / '__all__' 全部恢复 / 角色名
   };
 
   /* ---------- 顶部栏 ---------- */
@@ -413,18 +417,125 @@
     downloadText(V.toVCF(list), 'contacts_' + todayYmd() + '.vcf', 'text/vcard;charset=utf-8');
     toast('已导出 ' + list.length + ' 位联系人（.vcf）');
   }
-  function exportBackup() {
-    var name = 'contacts_' + todayYmd() + '_v' + VERSION + '.json';
-    var json = S.exportJSON();
+  /* ---------- 按角色备份 ----------
+   * 角色数据源 = S.RELATIONS（与列表「关系筛选」同一套）。角色体系为内置固定枚举、
+   * 无独立角色管理页，故提供「全部角色」选项；若角色数据源为空（防御分支）→
+   * 提示「先新增角色」并提供跳转入口。
+   */
+  function bkLogText(roleId) {
+    var r = S.backupLog()[roleId] || null;
+    return r ? '上次：' + r.text.slice(5, 16) + ' · ' + r.count + ' 人' : '未备份过';
+  }
+  function openBackupSheet() {
+    var roles = S.RELATIONS;
+    if (!roles.length) { // 防御分支：当前没有任何角色
+      openSheet(
+        '<div class="sheet-h">选择备份角色</div>' +
+        '<div class="dev-tip">当前没有任何角色，请先新增角色后再按角色备份。</div>' +
+        '<div class="sheet-actions"><button class="btn primary" data-act="goroles">去角色管理</button></div>');
+      return;
+    }
+    var rows = [['__all__', '全部角色', S.count()]].concat(roles.map(function (r) {
+      return [r, r, S.list({ relation: r }).length];
+    })).map(function (p) {
+      return '<button class="dev-row role-row" data-bkr="' + esc(p[0]) + '">' +
+        '<span class="d-main"><span class="d-name">' + esc(p[1]) + '</span>' +
+        '<span class="d-sub">' + esc(bkLogText(p[0])) + '</span></span>' +
+        '<span class="role-cnt">' + p[2] + ' 人</span></button>';
+    }).join('');
+    openSheet(
+      '<div class="sheet-h">选择备份角色</div>' +
+      '<div class="dev-tip">只备份所选角色下的联系人；「全部角色」为整本备份（含删除墓碑）。</div>' +
+      rows);
+  }
+  function doBackupRole(roleId) {
+    var r;
+    try { r = S.backupRole(roleId); }
+    catch (e) { toast(e && e.message || '备份失败'); return; }
+    var fname = 'contacts_' + todayYmd() +
+      (roleId === S.ALL_ROLE ? '' : '_' + roleId) + '_v' + VERSION + '.json';
+    var done = function (viaBak) {
+      closeSheet();
+      toast((viaBak ? '已保存到 bak 目录：' : '已下载备份：') + '「' + r.name + '」' + r.count + ' 位联系人');
+      refresh();
+    };
     if (window.AndroidBridge && window.AndroidBridge.saveBackup) {
       try {
-        window.AndroidBridge.saveBackup(json, name);
-        toast('已保存到 bak 目录：' + name);
+        window.AndroidBridge.saveBackup(r.json, fname);
+        done(true);
         return;
       } catch (e) { /* 回退浏览器下载 */ }
     }
-    downloadText(json, name, 'application/json');
-    toast('已下载备份文件');
+    downloadText(r.json, fname, 'application/json');
+    done(false);
+  }
+
+  /* ---------- 恢复流程：文件 → 摘要 → 目标角色 → 合并/覆盖 ---------- */
+  function openRestoreSheet(p) {
+    state.rst = p;
+    // 目标角色默认 = 备份记录的角色；该角色已不存在 → 同名映射；仍无 → 必须手选。
+    // 旧版整本备份（无角色字段）默认「全部恢复」。
+    state.rstTarget = S.ALL_ROLE;
+    if (p.scope === 'role' && p.roleId) {
+      if (S.RELATIONS.indexOf(p.roleId) >= 0) state.rstTarget = p.roleId;
+      else state.rstTarget = S.RELATIONS.indexOf(p.roleName) >= 0 ? p.roleName : '';
+    }
+    renderRestoreSheet();
+  }
+  function renderRestoreSheet() {
+    var p = state.rst;
+    if (!p) return;
+    var roleBtns = [['__all__', '全部恢复']].concat(S.RELATIONS.map(function (r) { return [r, r]; }))
+      .map(function (t) {
+        return '<button data-rrole="' + esc(t[0]) + '" class="' + (state.rstTarget === t[0] ? 'on' : '') + '">' + esc(t[1]) + '</button>';
+      }).join('');
+    function kv(k, v) {
+      return v ? '<div class="kv"><span class="k">' + k + '</span><span class="v">' + esc(v) + '</span></div>' : '';
+    }
+    openSheet(
+      '<div class="sheet-h">恢复备份</div>' +
+      '<div class="bk-sum">' +
+      kv('备份角色', p.scope === 'role' ? (p.roleName || p.roleId || '未记录') : '全部角色（整本）') +
+      kv('备份时间', p.backupAtText) +
+      kv('联系人数量', p.count ? p.count + ' 位' : '') +
+      kv('结构版本', p.schemaVer || '旧版（无角色整本备份）') +
+      kv('应用版本', p.appVersion) +
+      kv('设备 ID', p.deviceId) +
+      '</div>' +
+      (p.legacy ? '<div class="dev-tip">旧版整本备份：可「全部恢复」（保持备份原角色），或恢复进某个指定角色。</div>' : '') +
+      '<div class="f-row"><label class="f-label">恢复到目标角色' + (state.rstTarget ? '' : '（备份角色已不存在，请选择）') + '</label>' +
+      '<div class="rel-pick" id="rstRoles">' + roleBtns + '</div></div>' +
+      '<div class="dev-tip">合并：与现有联系人按 id / 姓名+号码去重融合，较新者胜，不删除现有数据。<br>' +
+      '覆盖：把目标角色重建为备份内容，范围内其余联系人移除；其他角色绝不受影响。<br>' +
+      '两种方式执行前都会自动留回滚数据（localStorage 键 ' + S.ROLLBACK_KEY + '），可在「我的」页一键撤销。</div>' +
+      '<div class="sheet-actions">' +
+      '<button class="btn" data-act="close">取消</button>' +
+      '<button class="btn primary" data-act="rmerge">合并恢复</button>' +
+      '<button class="btn danger" data-act="rcover">覆盖恢复</button></div>');
+  }
+  function runRestore(mode) {
+    var p = state.rst;
+    if (!p) return;
+    if (!state.rstTarget) { toast('请先选择目标角色'); return; }
+    var go = function () {
+      var res;
+      try { res = S.restoreBackup(p, { mode: mode, targetRole: state.rstTarget }); }
+      catch (e) { toast('恢复失败：' + (e && e.message || '数据不对')); return; }
+      closeSheet();
+      state.rst = null;
+      var skip = res.skipped ? ' · 跳过 ' + res.skipped + '（已删除/已迁角色）' : '';
+      if (res.mode === 'cover') {
+        toast('覆盖完成：新增 ' + res.added + ' · 重建 ' + res.updated + ' · 移除 ' + res.removed + skip + '，可回滚');
+      } else {
+        toast('合并完成：新增 ' + res.added + ' · 更新 ' + res.updated + skip);
+      }
+      refresh();
+    };
+    if (mode === 'cover') {
+      var tname = state.rstTarget === S.ALL_ROLE ? '全部角色' : '「' + state.rstTarget + '」';
+      confirmDo('覆盖恢复', '将把' + tname + '范围内的联系人重建为备份内容，范围内多余的联系人会被移除' +
+        '（其他角色不受影响）。执行前自动留回滚数据。确定继续？', true, go);
+    } else go();
   }
 
   /* ---------- 我的视图 ---------- */
@@ -434,6 +545,8 @@
     var pend = S.pendingExport().length;
     var exported = S.live().filter(function (c) { return c.exportedTo; }).length;
     var family = S.list({ relation: '家人' }).length;
+    var lb = S.lastBackupAny();
+    var rb = S.rollbackInfo();
     var html =
       '<div class="stat-line">' +
       '<div class="stat-box all"><b>' + total + '</b><span>联系人</span></div>' +
@@ -454,9 +567,15 @@
       '<div class="me-card"><div class="me-title">备份与恢复</div>' +
       '<button class="me-row" data-me="vcfexp"><span class="m-ic">📇</span><span class="m-name">导出 vCard</span><span class="m-sub">通用 .vcf，可导入其他手机 / 应用</span><span class="m-arrow">›</span></button>' +
       '<button class="me-row" data-me="vcfimp"><span class="m-ic">📥</span><span class="m-name">导入 vCard</span><span class="m-sub">选择 .vcf 文件解析导入</span><span class="m-arrow">›</span></button>' +
-      '<button class="me-row" data-me="jsonexp"><span class="m-ic">💾</span><span class="m-name">导出 JSON 备份</span><span class="m-sub">全量数据含删除墓碑</span><span class="m-arrow">›</span></button>' +
-      '<button class="me-row" data-me="jsonimp"><span class="m-ic">📂</span><span class="m-name">导入恢复</span><span class="m-sub">按 ID 合并，删除胜出</span><span class="m-arrow">›</span></button>' +
+      '<button class="me-row" data-me="jsonexp"><span class="m-ic">💾</span><span class="m-name">按角色备份</span><span class="m-sub">' +
+      (lb ? '上次 ' + esc(lb.text.slice(5, 16)) + ' · ' + esc(lb.roleName) + ' ' + lb.count + ' 人' : '选择角色导出 JSON 备份') + '</span><span class="m-arrow">›</span></button>' +
+      '<button class="me-row" data-me="jsonimp"><span class="m-ic">📂</span><span class="m-name">导入恢复</span><span class="m-sub">摘要 → 选目标角色 → 合并/覆盖</span><span class="m-arrow">›</span></button>' +
+      (rb
+        ? '<button class="me-row" data-me="rollback"><span class="m-ic">⏪</span><span class="m-name">撤销上次恢复</span>' +
+          '<span class="m-sub">回滚到 ' + esc(rb.atText) + ' 前（' + esc(rb.note) + '）</span><span class="m-arrow">›</span></button>'
+        : '') +
       '<button class="me-row" data-me="clear"><span class="m-ic">🗑️</span><span class="m-name">清空数据</span><span class="m-sub">不可恢复，建议先备份</span><span class="m-arrow">›</span></button>' +
+      (lb ? '<div class="me-note">上次按角色备份：' + esc(lb.text) + '（' + esc(lb.roleName) + ' ' + lb.count + ' 人 · 设备 ' + esc(lb.deviceId) + '）</div>' : '') +
       '</div>' +
       '<div class="me-card"><div class="me-about">通讯录 v' + VERSION + ' · 与手机系统通讯录双向同步<br>' +
       'APK：一键读写系统通讯录　网页：vCard 导入导出<br>' +
@@ -514,8 +633,16 @@
     else if (a === 'devexport') startDeviceExport();
     else if (a === 'vcfexp') exportVCF();
     else if (a === 'vcfimp') $('vcfInput').click();
-    else if (a === 'jsonexp') exportBackup();
+    else if (a === 'jsonexp') openBackupSheet();
     else if (a === 'jsonimp') $('importInput').click();
+    else if (a === 'rollback') {
+      var rb = S.rollbackInfo();
+      if (!rb) { toast('没有可回滚的数据'); return; }
+      confirmDo('撤销上次恢复', '将把通讯录整体回滚到最近一次恢复前的数据（' + rb.atText + ' 的快照，含当时已删除记录）。确定？', true, function () {
+        if (S.rollbackRestore()) { toast('已回滚到恢复前数据'); refresh(); }
+        else toast('回滚失败：快照不可用');
+      });
+    }
     else if (a === 'clear') {
       confirmDo('清空通讯录', '将清空本机全部联系人并同步删除到其他设备，此操作不可恢复。建议先导出备份。', true, function () {
         S.clearAll();
@@ -525,9 +652,13 @@
     }
   });
 
-  // 弹层内统一事件委托：关系 chips / 表单按钮 / 手机联系人多选
+  // 弹层内统一事件委托：关系 chips / 表单按钮 / 手机联系人多选 / 角色备份 / 恢复
   $('sheetBody').addEventListener('click', function (e) {
     var t = e.target;
+    var bkr = t.closest('[data-bkr]');
+    if (bkr) { doBackupRole(bkr.getAttribute('data-bkr') || ''); return; }
+    var rrole = t.closest('[data-rrole]');
+    if (rrole) { state.rstTarget = rrole.getAttribute('data-rrole') || ''; renderRestoreSheet(); return; }
     var rel = t.closest('[data-rel]');
     if (rel) {
       state.formRel = rel.getAttribute('data-rel') || '其他';
@@ -547,6 +678,9 @@
     else if (a === 'devgo') { if (state.devMode === 'import') runImport(); else runExport(); }
     else if (a === 'copy') copyText(act.getAttribute('data-num') || '');
     else if (a === 'edit') openForm(id);
+    else if (a === 'rmerge') runRestore('merge');
+    else if (a === 'rcover') runRestore('cover');
+    else if (a === 'goroles') { closeSheet(); switchTab('list'); }
     else if (a === 'del') {
       var c = S.contact(id);
       confirmDo('删除联系人', '删除「' + (c ? c.name : '') + '」？多端同步后其他设备也会删除。', true, function () {
@@ -592,20 +726,17 @@
     rd.readAsText(file, 'utf-8');
   });
 
-  // JSON 备份恢复
+  // JSON 备份恢复：解析 → 摘要弹层（兼容旧版无角色整本备份）→ 选目标角色 → 合并/覆盖
   $('importInput').addEventListener('change', function () {
     var file = this.files[0];
     this.value = '';
     if (!file) return;
     var rd = new FileReader();
     rd.onload = function () {
-      try {
-        S.importJSON(String(rd.result));
-        toast('导入完成（按 ID 合并，删除胜出）');
-        refresh();
-      } catch (e) {
-        toast('导入失败：' + (e && e.message || '文件格式不对'));
-      }
+      var p;
+      try { p = S.parseBackup(String(rd.result)); }
+      catch (e) { toast('导入失败：' + (e && e.message || '文件格式不对')); return; }
+      openRestoreSheet(p);
     };
     rd.readAsText(file, 'utf-8');
   });
