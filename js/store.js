@@ -21,7 +21,7 @@
  *     ct_rollback_v1 恢复前回滚快照（只保留最近一次）。
  */
 window.CT = window.CT || {};
-window.CT.version = '1.1.0';
+window.CT.version = '1.1.1';
 
 (function () {
   'use strict';
@@ -205,12 +205,12 @@ window.CT.version = '1.1.0';
     return out.sort(function (a, b) { return a.name.localeCompare(b.name, 'zh-Hans-CN'); });
   };
   store.count = function () { return live().length; };
-  // 号码去重判断（从手机导入时用）：去掉空格/横线后相同视为同号（主号与次号都查）
+  // 号码去重判断：统一走 normPhoneKey 归一化（含括号/+86 前缀），避免判重口径不一致漏报（主号与次号都查）
   store.phoneExists = function (phone) {
-    var p = String(phone || '').replace(/[\s\-—]/g, '');
+    var p = normPhoneKey(phone);
     if (!p) return false;
     return live().some(function (c) {
-      return c.phone.replace(/[\s\-—]/g, '') === p || c.phone2.replace(/[\s\-—]/g, '') === p;
+      return normPhoneKey(c.phone) === p || normPhoneKey(c.phone2) === p;
     });
   };
   // 标记已导出到手机（本地状态；批量标记一次 bump 保持一次脏标记一次推送）

@@ -52,7 +52,17 @@
     var n = new Date();
     return n.getFullYear() + pad2(n.getMonth() + 1) + pad2(n.getDate());
   }
-  function isBday(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s) || /^\d{2}-\d{2}$/.test(s); }
+  // 生日校验：先过格式正则，再校验月/日合法（构造 Date 回卷检查，防止 2024-13-45 之类假日期入库；MM-DD 年固定 2000）
+  function isBday(s) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s) && !/^\d{2}-\d{2}$/.test(s)) return false;
+    var parts = s.split('-');
+    var y = parts.length === 3 ? parseInt(parts[0], 10) : 2000;
+    var m = parseInt(parts[parts.length === 3 ? 1 : 0], 10);
+    var d = parseInt(parts[parts.length === 3 ? 2 : 1], 10);
+    if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= 31)) return false;
+    var dt = new Date(y, m - 1, d);
+    return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+  }
   function normPhone(s) { return String(s || '').replace(/[\s\-—]/g, ''); }
   function syncText() {
     if (!window.XJSync) return '独立运行（未接入小家庭）';
@@ -701,6 +711,14 @@
     if (modalCb) modalCb();
   });
 
+  // vCard 文本解码：按字节读入后先试 UTF-8（非严格模式），出现替换符 U+FFFD 说明多半是 GBK，回退 GBK 重解
+  function decodeVcfText(bytes) {
+    var text = '';
+    try { text = new TextDecoder('utf-8').decode(bytes); } catch (e) { /* 老环境无 TextDecoder 时走降级 */ }
+    if (text && text.indexOf('\uFFFD') < 0) return text;
+    try { return new TextDecoder('gbk').decode(bytes); } catch (e) { return text; }
+  }
+
   // vCard 导入（Web/NAS 端兜底）
   $('vcfInput').addEventListener('change', function () {
     var file = this.files[0];
@@ -710,20 +728,22 @@
     var rd = new FileReader();
     rd.onload = function () {
       var cards;
-      try { cards = V.parse(String(rd.result)); }
+      try { cards = V.parse(decodeVcfText(new Uint8Array(rd.result))); }
       catch (e) { toast('解析失败：文件内容不对'); return; }
       if (!cards.length) { toast('未在文件中解析到联系人'); return; }
-      var n = 0;
+      var n = 0, skipped = 0;
       cards.forEach(function (c) {
+        // 导入判重：号码已存在则跳过，防止同一 vcf 重复导入导致联系人翻倍
+        if (S.phoneExists(c.phone)) { skipped++; return; }
         if (S.contactAdd({
           name: c.name, phone: c.phone, phone2: c.phone2, relation: '其他',
           org: c.org, title: c.title, birthday: c.birthday, note: c.note
         })) n++;
       });
-      toast('已导入 ' + n + ' 位联系人（关系默认「其他」，可编辑补充）');
+      toast('导入 ' + n + ' 条，跳过重复 ' + skipped + ' 条（关系默认「其他」，可编辑补充）');
       refresh();
     };
-    rd.readAsText(file, 'utf-8');
+    rd.readAsArrayBuffer(file);
   });
 
   // JSON 备份恢复：解析 → 摘要弹层（兼容旧版无角色整本备份）→ 选目标角色 → 合并/覆盖
