@@ -707,8 +707,11 @@
   });
   $('modalCancel').addEventListener('click', closeModal);
   $('modalOk').addEventListener('click', function () {
+    /* 2027-01-02 巡检修复：closeModal() 内部置 modalCb=null，先关窗再读恒为 null，
+     * 确认回调静默不执行（与 belonging-mgr v1.8.1 同款 bug）。先暂存回调再关窗。 */
+    var cb = modalCb;
     closeModal();
-    if (modalCb) modalCb();
+    if (cb) cb();
   });
 
   // vCard 文本解码：按字节读入后先试 UTF-8（非严格模式），出现替换符 U+FFFD 说明多半是 GBK，回退 GBK 重解
